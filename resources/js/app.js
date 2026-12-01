@@ -229,6 +229,105 @@ const selectItemOption = (option) => {
     }
 };
 
+const uomPickerRequests = new WeakMap();
+
+const loadUomPicker = async (row, preserveValue = false) => {
+    const picker = row.querySelector('[data-uom-picker]');
+
+    if (! picker) {
+        return;
+    }
+
+    uomPickerRequests.get(picker)?.abort();
+    const itemId = row.querySelector('[data-item-value]').value;
+    const manual = picker.querySelector('[data-uom-manual]');
+    const select = picker.querySelector('[data-uom-select]');
+    const status = picker.querySelector('[data-uom-status]');
+    const previousValue = preserveValue ? manual.value : '';
+    const inputName = manual.name || select.name;
+
+    manual.value = '';
+    manual.disabled = true;
+    manual.classList.add('d-none');
+    manual.removeAttribute('name');
+    select.name = inputName;
+    select.disabled = false;
+    select.required = true;
+    select.classList.remove('d-none');
+    select.replaceChildren(new Option(itemId ? 'Memuat satuan...' : 'Pilih item dahulu', ''));
+    status.textContent = '';
+
+    if (! itemId) {
+        select.disabled = true;
+        select.removeAttribute('name');
+        manual.name = inputName;
+        manual.disabled = false;
+        manual.classList.remove('d-none');
+
+        return;
+    }
+
+    const abortController = new AbortController();
+    uomPickerRequests.set(picker, abortController);
+
+    try {
+        const url = picker.dataset.uomUrlTemplate.replace('__ITEM__', encodeURIComponent(itemId));
+        const response = await fetch(url, {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            redirect: 'error',
+            signal: abortController.signal,
+        });
+
+        if (! response.ok) {
+            throw new Error('UoM lookup failed with status ' + response.status);
+        }
+
+        const payload = await response.json();
+
+        if (uomPickerRequests.get(picker) !== abortController) {
+            return;
+        }
+
+        if (payload.mode === 'manual') {
+            select.disabled = true;
+            select.removeAttribute('name');
+            select.classList.add('d-none');
+            manual.name = inputName;
+            manual.value = previousValue;
+            manual.disabled = false;
+            manual.classList.remove('d-none');
+            status.textContent = 'Grup Manual: ketik satuan sesuai kebutuhan.';
+
+            return;
+        }
+
+        if (payload.mode !== 'conversion' || ! Array.isArray(payload.units) || payload.units.length === 0) {
+            throw new Error('UoM options are unavailable');
+        }
+
+        select.replaceChildren(new Option('Pilih satuan SAP', ''));
+        payload.units.forEach((unit) => {
+            let label = unit.code;
+
+            if (payload.base_code && unit.code !== payload.base_code && unit.alternate_quantity > 0 && unit.base_quantity > 0) {
+                label += ` (${unit.alternate_quantity} ${unit.code} = ${unit.base_quantity} ${payload.base_code})`;
+            }
+
+            select.add(new Option(label, unit.code));
+        });
+        select.value = previousValue;
+        status.textContent = 'Pilih satuan untuk qty baris ini.';
+    } catch (error) {
+        if (error.name !== 'AbortError' && uomPickerRequests.get(picker) === abortController) {
+            select.replaceChildren(new Option('Gagal memuat satuan — pilih item kembali', ''));
+            status.textContent = 'Pilihan satuan SAP belum tersedia.';
+        }
+    }
+};
+
+document.addEventListener('item-selected', (event) => loadUomPicker(event.target));
+
 const vehicleComboboxStates = new WeakMap();
 
 const vehicleComboboxState = (combobox) => {
@@ -1013,6 +1112,7 @@ document.addEventListener('reset', (event) => {
                 availableCell.textContent = '—';
                 combobox.closest('tr').querySelector('[data-quantity]').removeAttribute('max');
             }
+            loadUomPicker(combobox.closest('tr'));
             closeItemCombobox(combobox);
         });
         form.querySelectorAll('[data-vehicle-combobox]').forEach((combobox) => {
@@ -1033,6 +1133,11 @@ document.addEventListener('reset', (event) => {
 });
 
 document.querySelectorAll('[data-item-grid]').forEach(updateGridSummary);
+document.querySelectorAll('[data-uom-picker]').forEach((picker) => {
+    if (picker.closest('tr').querySelector('[data-item-value]').value) {
+        loadUomPicker(picker.closest('tr'), true);
+    }
+});
 document.querySelectorAll('[data-sparepart-history-form]').forEach(refreshSparepartHistory);
 
 const paymentNumber = (value) => Number(value || 0);

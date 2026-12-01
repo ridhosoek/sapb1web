@@ -86,7 +86,7 @@
                 <button class="btn btn-sm btn-outline-primary" type="button" data-add-line><i class="fa-solid fa-plus me-1"></i> Tambah Baris</button>
             </header>
             @include('operations.partials.item-grid', ['context' => 'purchase-request'])
-            <p class="item-grid-help">Daftar menampilkan seluruh purchase item aktif. KM Akhir disimpan pada UDF detail <span class="mono">{{ config('sap.purchase_request.current_km_field') }}</span>. Department, Pool, Warehouse, dan Required Date dikirim pada setiap baris; Nopol bersifat opsional dan dapat berbeda untuk setiap item.</p>
+            <p class="item-grid-help">Daftar menampilkan seluruh purchase item aktif. Pilih kode satuan SAP untuk item dengan grup konversi; isi satuan bebas untuk grup Manual. KM Akhir disimpan pada UDF detail <span class="mono">{{ config('sap.purchase_request.current_km_field') }}</span>. Department, Pool, Warehouse, dan Required Date dikirim pada setiap baris; Nopol bersifat opsional dan dapat berbeda untuk setiap item.</p>
         </section>
 
         <section class="transaction-section mt-3" data-sparepart-history data-history-url="{{ route('purchase-requests.sparepart-history') }}">

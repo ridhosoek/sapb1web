@@ -19,6 +19,7 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="APP_KEY" value="base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
@@ -29,6 +30,10 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
+        <env name="SAP_SERVICE_LAYER_URL" value="https://sap.test/b1s/v2"/>
+        <env name="SAP_USERNAME" value="test"/>
+        <env name="SAP_PASSWORD" value="test"/>
+        <env name="SAP_SESSION_CACHE_STORE" value="array"/>
         <env name="SAP_FIELD_WEB_TRANSACTION_ID" value="U_U_WebTxnId"/>
         <env name="SAP_GI_ACCOUNT_SOURCE" value="legacy"/>
         <env name="SAP_GRPO_PARTIAL_RECEIPTS_ENABLED" value="false"/>

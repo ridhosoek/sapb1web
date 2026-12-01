@@ -545,6 +545,8 @@ class PurchaseRequestReconciliationTest extends TestCase
 
     public function test_the_schedule_only_runs_when_it_is_switched_on(): void
     {
+        require base_path('routes/console.php');
+
         $events = collect(app(Schedule::class)->events())
             ->filter(fn (Event $event): bool => str_contains((string) $event->command, 'sap:purchase-requests:reconcile'));
 

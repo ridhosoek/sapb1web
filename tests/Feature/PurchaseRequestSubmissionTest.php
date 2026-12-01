@@ -57,7 +57,7 @@ class PurchaseRequestSubmissionTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_purchase_request_form_shows_master_and_manual_uom_columns(): void
+    public function test_purchase_request_form_shows_master_and_uom_picker(): void
     {
         [$user] = $this->operationalContext();
 
@@ -66,11 +66,99 @@ class PurchaseRequestSubmissionTest extends TestCase
             ->get(route('purchase-requests.create'))
             ->assertOk()
             ->assertSee('UoM Master')
-            ->assertSee('UoM Manual')
+            ->assertSee('Satuan PR')
             ->assertSee('Tanpa Nopol')
             ->assertSee('name="lines[0][manual_uom]"', false)
+            ->assertSee('data-uom-select', false)
+            ->assertSee(route('lookups.items.uoms', ['item' => '__ITEM__']))
             ->assertSee('name="lines[0][ending_km]"', false)
             ->assertDontSee('name="ending_km"', false);
+    }
+
+    public function test_item_uom_lookup_lists_only_active_units_in_the_current_sap_group(): void
+    {
+        [$user, , $item] = $this->operationalContext();
+        $item->update(['item_code' => 'I02571']);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://sap.test/b1s/v2/Login' => Http::response(['SessionId' => 'session-1']),
+            'https://sap.test/b1s/v2/Items?*' => Http::response(['value' => [['ItemCode' => 'I02571', 'UoMGroupEntry' => 42]]]),
+            'https://sap.test/b1s/v2/UnitOfMeasurementGroups(42)' => Http::response([
+                'AbsEntry' => 42,
+                'Code' => 'BOX KAIN REM',
+                'Name' => 'BOX KAIN REM',
+                'BaseUoM' => 1,
+                'UoMGroupDefinitionCollection' => [
+                    ['AlternateUoM' => 1, 'AlternateQuantity' => 1, 'BaseQuantity' => 1, 'Active' => 'tYES'],
+                    ['AlternateUoM' => 2, 'AlternateQuantity' => 1, 'BaseQuantity' => 8, 'Active' => 'tYES'],
+                    ['AlternateUoM' => 3, 'AlternateQuantity' => 1, 'BaseQuantity' => 24, 'Active' => 'tNO'],
+                ],
+            ]),
+            'https://sap.test/b1s/v2/UnitOfMeasurements?*' => Http::response(['value' => [
+                ['AbsEntry' => 1, 'Code' => 'PCS'],
+                ['AbsEntry' => 2, 'Code' => 'BOX'],
+            ]]),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('lookups.items.uoms', $item))
+            ->assertOk()
+            ->assertJsonPath('mode', 'conversion')
+            ->assertJsonPath('base_code', 'PCS')
+            ->assertJsonCount(2, 'units')
+            ->assertJsonPath('units.0.code', 'PCS')
+            ->assertJsonPath('units.1.code', 'BOX')
+            ->assertJsonPath('units.1.base_quantity', 8);
+
+        Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/UnitOfMeasurements?')
+            && str_contains($request->url(), 'AbsEntry%20eq%201')
+            && str_contains($request->url(), 'AbsEntry%20eq%202')
+            && ! str_contains($request->url(), 'AbsEntry%20eq%203'));
+    }
+
+    public function test_item_uom_lookup_keeps_manual_group_as_text_input(): void
+    {
+        [$user, , $item] = $this->operationalContext();
+
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://sap.test/b1s/v2/Login' => Http::response(['SessionId' => 'session-1']),
+            'https://sap.test/b1s/v2/Items?*' => Http::response(['value' => [['ItemCode' => 'I05358', 'UoMGroupEntry' => 1]]]),
+            'https://sap.test/b1s/v2/UnitOfMeasurementGroups(1)' => Http::response(['AbsEntry' => 1, 'Code' => 'Manual', 'Name' => 'Manual']),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('lookups.items.uoms', $item))
+            ->assertOk()
+            ->assertExactJson(['mode' => 'manual', 'units' => []]);
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/UnitOfMeasurements'));
+    }
+
+    public function test_item_uom_lookup_blocks_incomplete_sap_unit_data(): void
+    {
+        [$user, , $item] = $this->operationalContext();
+
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://sap.test/b1s/v2/Login' => Http::response(['SessionId' => 'session-1']),
+            'https://sap.test/b1s/v2/Items?*' => Http::response(['value' => [['ItemCode' => 'I05358', 'UoMGroupEntry' => 38]]]),
+            'https://sap.test/b1s/v2/UnitOfMeasurementGroups(38)' => Http::response([
+                'AbsEntry' => 38,
+                'Code' => 'BOX KAIN REM',
+                'UoMGroupDefinitionCollection' => [
+                    ['AlternateUoM' => 1, 'Active' => 'tYES'],
+                    ['AlternateUoM' => 2, 'Active' => 'tYES'],
+                ],
+            ]),
+            'https://sap.test/b1s/v2/UnitOfMeasurements?*' => Http::response(['value' => [['AbsEntry' => 1, 'Code' => 'PCS']]]),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('lookups.items.uoms', $item))
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Pilihan satuan SAP gagal dimuat. Coba pilih item kembali.');
     }
 
     public function test_purchase_request_posts_only_the_sap_fields_used_by_the_actual_process(): void
@@ -250,25 +338,25 @@ class PurchaseRequestSubmissionTest extends TestCase
     {
         [$user, , $item] = $this->operationalContext();
         $this->approvalWorkflow('PURCHASE_REQUEST', $user);
-        $item->update(['item_code' => 'I00213', 'inventory_uom' => 'LTR']);
+        $item->update(['item_code' => 'I02571', 'inventory_uom' => 'PCS']);
         $transactionUuid = (string) Str::uuid();
 
         Http::preventStrayRequests();
         Http::fake([
             'https://sap.test/b1s/v2/Login' => Http::response(['SessionId' => 'session-1']),
             'https://sap.test/b1s/v2/$metadata' => Http::response('<Schema><EntityType Name="Document"></EntityType><EntityContainer><EntitySet EntityType="SAPB1.Document" Name="PurchaseRequests" /></EntityContainer></Schema>'),
-            'https://sap.test/b1s/v2/Items?*' => Http::response(['value' => [['ItemCode' => 'I00213', 'UoMGroupEntry' => 38]]]),
+            'https://sap.test/b1s/v2/Items?*' => Http::response(['value' => [['ItemCode' => 'I02571', 'UoMGroupEntry' => 38]]]),
             'https://sap.test/b1s/v2/UnitOfMeasurementGroups(38)' => Http::response([
                 'AbsEntry' => 38,
-                'Code' => 'KL1000',
-                'Name' => 'KL1000',
+                'Code' => 'BOX KAIN REM',
+                'Name' => 'BOX KAIN REM',
                 'BaseUoM' => 29,
                 'UoMGroupDefinitionCollection' => [
-                    ['AlternateUoM' => 24, 'AlternateQuantity' => 1, 'BaseQuantity' => 1000, 'Active' => 'tYES'],
+                    ['AlternateUoM' => 24, 'AlternateQuantity' => 1, 'BaseQuantity' => 8, 'Active' => 'tYES'],
                     ['AlternateUoM' => 29, 'AlternateQuantity' => 1, 'BaseQuantity' => 1, 'Active' => 'tYES'],
                 ],
             ]),
-            'https://sap.test/b1s/v2/UnitOfMeasurements?*' => Http::response(['value' => [['AbsEntry' => 29, 'Code' => 'LTR']]]),
+            'https://sap.test/b1s/v2/UnitOfMeasurements?*' => Http::response(['value' => [['AbsEntry' => 29, 'Code' => 'PCS']]]),
             'https://sap.test/b1s/v2/PurchaseRequests' => Http::response(['DocEntry' => 94, 'DocNum' => 260000094]),
             'https://sap.test/b1s/v1/SQLQueries*' => Http::response(['value' => []]),
         ]);
@@ -280,9 +368,9 @@ class PurchaseRequestSubmissionTest extends TestCase
             'priority' => 'NORMAL',
             'lines' => [[
                 'item_id' => $item->id,
-                'quantity' => 8000,
+                'quantity' => 12,
                 'ending_km' => 0,
-                'manual_uom' => 'LTR',
+                'manual_uom' => 'PCS',
             ]],
         ])->assertRedirect(route('purchase-requests.index'))->assertSessionHasNoErrors();
 
@@ -292,8 +380,8 @@ class PurchaseRequestSubmissionTest extends TestCase
             ->assertSessionHasNoErrors();
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://sap.test/b1s/v2/PurchaseRequests'
-            && $request['DocumentLines'][0]['ItemCode'] === 'I00213'
-            && (float) $request['DocumentLines'][0]['Quantity'] === 8000.0
+            && $request['DocumentLines'][0]['ItemCode'] === 'I02571'
+            && (float) $request['DocumentLines'][0]['Quantity'] === 12.0
             && $request['DocumentLines'][0]['UoMEntry'] === 29
             && ! isset($request['DocumentLines'][0]['MeasureUnit'], $request['DocumentLines'][0]['UseBaseUnits']));
     }

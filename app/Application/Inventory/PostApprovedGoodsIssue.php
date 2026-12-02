@@ -9,6 +9,7 @@ use App\Exceptions\SerialSelectionStaleException;
 use App\Integration\Sap\Documents\GoodsIssueGateway;
 use App\Integration\Sap\Documents\GoodsIssuePayloadBuilder;
 use App\Integration\Sap\Exceptions\SapBusinessException;
+use App\Integration\Sap\Exceptions\SapSessionUnavailableException;
 use App\Integration\Sap\SapCompanyContext;
 use App\Models\AuditLog;
 use App\Models\SapCommand;
@@ -64,6 +65,8 @@ class PostApprovedGoodsIssue
             'department_code' => $data['department_code'] ?? null,
             'account_code' => data_get($data, 'issue_type.account_code'),
         ]);
+        $previousDocumentStatus = $document->integration_status;
+        $previousCommandStatus = $command->status;
         $claimed = SapDocument::query()
             ->whereKey($document->id)
             ->whereIn('integration_status', [IntegrationStatus::PendingPost, IntegrationStatus::SapError])
@@ -146,6 +149,25 @@ class PostApprovedGoodsIssue
                 ]);
                 $document->update(['integration_status' => IntegrationStatus::PostingUnknown]);
             }
+
+            throw $exception;
+        } catch (SapSessionUnavailableException $exception) {
+            // Nothing was sent to SAP: undo the claim so the document can be sent again without reconciliation.
+            DB::transaction(function () use ($document, $command, $previousDocumentStatus, $previousCommandStatus, $exception): void {
+                $released = SapDocument::query()
+                    ->whereKey($document->id)
+                    ->where('integration_status', IntegrationStatus::Posting)
+                    ->update(['integration_status' => $previousDocumentStatus]) === 1;
+
+                if ($released) {
+                    SapCommand::query()->whereKey($command->id)->update([
+                        'status' => $previousCommandStatus,
+                        'last_error' => $exception->getMessage(),
+                    ]);
+                }
+            });
+            $document->integration_status = $previousDocumentStatus;
+            $document->syncOriginalAttribute('integration_status');
 
             throw $exception;
         } catch (ConnectionException $exception) {

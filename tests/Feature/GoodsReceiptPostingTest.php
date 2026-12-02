@@ -495,6 +495,26 @@ class GoodsReceiptPostingTest extends TestCase
         $this->assertSame('SAP menolak GRPO: Quantity falls below open quantity', $message);
     }
 
+    public function test_a_grpo_that_could_not_get_a_sap_session_is_reported_as_not_sent(): void
+    {
+        [$user, $purchaseOrder] = $this->operationalContext();
+        $this->fakeSap(sessionExpiresOnPost: true);
+
+        $response = $this->from(route('ready-to-receive.show', $purchaseOrder))
+            ->actingAs($user)
+            ->post(route('ready-to-receive.receive', $purchaseOrder), [
+                'receipt_date' => '2026-10-28',
+                'lines' => [['line_num' => 0, 'quantity' => 2]],
+            ]);
+
+        $response->assertSessionHasErrors('sap');
+        $message = $response->baseResponse->getSession()->get('errors')->getBag('default')->first('sap');
+        $this->assertStringContainsString('GRPO belum dikirim ke SAP', $message);
+        $command = SapCommand::query()->where('command_type', 'CREATE_GOODS_RECEIPT_PO')->sole();
+        $this->assertSame('SAP_ERROR', $command->status->value);
+        $this->assertStringContainsString('belum dikirim ke SAP', $command->last_error);
+    }
+
     #[DataProvider('backdatedReceiptDates')]
     public function test_a_backdated_receipt_date_is_sent_as_the_posting_due_and_document_date_of_the_grpo(string $receiptDate): void
     {
@@ -1046,16 +1066,20 @@ class GoodsReceiptPostingTest extends TestCase
         ?string $authorizationStatus = 'dasGenerated',
         bool $purchaseOrderFails = false,
         ?string $goodsReceiptRejection = null,
+        bool $sessionExpiresOnPost = false,
     ): void {
+        $loginFails = false;
         Http::preventStrayRequests();
-        Http::fake(function (Request $request) use ($hasExistingGoodsReceipt, $serialItem, $serialConfigFails, $nonSerialTire, $itemMasterMissing, $itemMasterFails, $itemMasterOverrides, $groupName, $authorizationStatus, $purchaseOrderFails, $goodsReceiptRejection) {
+        Http::fake(function (Request $request) use ($hasExistingGoodsReceipt, $serialItem, $serialConfigFails, $nonSerialTire, $itemMasterMissing, $itemMasterFails, $itemMasterOverrides, $groupName, $authorizationStatus, $purchaseOrderFails, $goodsReceiptRejection, $sessionExpiresOnPost, &$loginFails) {
             $isTire = $serialItem || $nonSerialTire;
             $itemCode = $serialItem ? 'I00084' : ($nonSerialTire ? 'I00090' : 'I02042');
             $itemName = $serialItem ? 'Ban Baru Bridgestone' : ($nonSerialTire ? 'Selendang Ban' : 'Baterai Yuasa NS 70');
             $url = urldecode($request->url());
 
             if (str_ends_with($url, '/Login')) {
-                return Http::response(['SessionId' => 'session-1']);
+                return $loginFails
+                    ? Http::response(['error' => ['code' => -304, 'message' => ['value' => 'Service Layer is busy']]], 500)
+                    : Http::response(['SessionId' => 'session-1']);
             }
 
             if (str_ends_with($url, '/$metadata')) {
@@ -1143,6 +1167,13 @@ class GoodsReceiptPostingTest extends TestCase
             }
 
             if ($request->method() === 'POST' && str_ends_with($url, '/PurchaseDeliveryNotes')) {
+                if ($sessionExpiresOnPost) {
+                    // SAP refuses the session without processing the POST, and the login that would replace it fails.
+                    $loginFails = true;
+
+                    return Http::response(['error' => ['code' => 301, 'message' => ['value' => 'Invalid session.']]], 401);
+                }
+
                 if ($goodsReceiptRejection !== null) {
                     return Http::response(['error' => ['code' => -5002, 'message' => ['value' => $goodsReceiptRejection]]], 400);
                 }

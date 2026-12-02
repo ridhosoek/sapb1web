@@ -42,7 +42,8 @@ class SapServiceLayerClient
                 $exception = $this->errors->fromResponse($response);
 
                 if ($exception->isCompanyConnectionFailure()) {
-                    $this->sessions->forget();
+                    // The session may still exist in SAP; log it out instead of leaving it to the Service Layer timeout.
+                    $this->sessions->forget(logout: true);
                 }
 
                 throw $exception;

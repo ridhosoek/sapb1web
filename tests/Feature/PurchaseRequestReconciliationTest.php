@@ -612,12 +612,33 @@ class PurchaseRequestReconciliationTest extends TestCase
         Cache::store('array')->put('sap:metadata:'.sha1('TEST_DB'), $this->metadata(true), 3600);
         $document = $this->approvedPurchaseRequest();
         $this->sap = ['post' => 'connection'];
+        // The failed login during approval holds further logins back; send after that pause.
+        $this->travel(2)->minutes();
 
         $this->actingAs($this->admin())->post(route('documents.post-approved', $document))
             ->assertSessionHasErrors('sap');
 
         $this->assertStringContainsString('Jangan kirim ulang', session('errors')->first('sap'));
         $this->assertSame('POSTING_UNKNOWN', $document->refresh()->integration_status->value);
+    }
+
+    public function test_a_post_that_could_not_get_a_session_is_released_instead_of_held_as_uncertain(): void
+    {
+        $this->fakeSap(['login' => 500]);
+        Cache::store('array')->put('sap:metadata:'.sha1('TEST_DB'), $this->metadata(true), 3600);
+        $document = $this->approvedPurchaseRequest();
+        $this->sap = ['post' => 'session-expired-then-login-fails'];
+        $this->travel(2)->minutes();
+
+        $this->actingAs($this->admin())->post(route('documents.post-approved', $document))
+            ->assertSessionHasErrors('sap');
+
+        $this->assertCount(1, $this->posts);
+        $this->assertSame('PENDING_POST', $document->refresh()->integration_status->value);
+        $command = SapCommand::query()->sole();
+        $this->assertSame('PENDING_POST', $command->status->value);
+        $this->assertStringContainsString('belum dikirim ke SAP', $command->last_error);
+        $this->assertStringContainsString('akan mencoba lagi', session('errors')->first('sap'));
     }
 
     public function test_an_administrator_can_reconcile_from_the_document_page_and_the_action_is_audited(): void
@@ -715,10 +736,19 @@ class PurchaseRequestReconciliationTest extends TestCase
             '502' => Http::response('Bad Gateway', 502),
             '408' => Http::response('Request Timeout', 408),
             'connection' => throw new ConnectionException('Operation timed out.'),
+            'session-expired-then-login-fails' => $this->expireSessionAndFailNextLogin(),
             'no-doc-entry' => Http::response([], 201),
             'matched-by-another-worker-then-502' => $this->matchWhilePostIsRunning(),
             default => Http::response(['DocEntry' => 501, 'DocNum' => 260000501], 201),
         };
+    }
+
+    /** SAP refuses the session (the POST is not processed) and the login that would replace it fails. */
+    private function expireSessionAndFailNextLogin(): mixed
+    {
+        $this->sap['login'] = 500;
+
+        return Http::response(['error' => ['code' => 301, 'message' => ['value' => 'Invalid session.']]], 401);
     }
 
     /** The POST is still running when a stale-POSTING reconciliation records the request; then the POST fails. */

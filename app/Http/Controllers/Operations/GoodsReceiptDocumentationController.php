@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreGoodsReceiptAttachmentRequest;
 use App\Http\Requests\StoreGoodsReceiptRequest;
 use App\Integration\Sap\Exceptions\SapBusinessException;
+use App\Integration\Sap\Exceptions\SapSessionUnavailableException;
 use App\Integration\Sap\MasterData\SerialNumberConfigurationGateway;
 use App\Integration\Sap\SapCompanyContext;
 use App\Models\SapCommand;
@@ -185,6 +186,18 @@ class GoodsReceiptDocumentationController extends Controller
 
             return back()
                 ->withErrors(['sap' => 'Koneksi ke SAP terputus saat pengiriman. Status transaksi belum dapat dipastikan; jangan kirim ulang sebelum diperiksa di Integration Monitor.'])
+                ->withInput();
+        } catch (SapSessionUnavailableException $exception) {
+            report($exception);
+            $message = 'GRPO belum dikirim ke SAP karena login ke SAP Service Layer sedang gagal. Tidak ada GRPO yang dibuat; kirim ulang setelah beberapa menit. '
+                .$exception->getMessage();
+
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $message], 503);
+            }
+
+            return back()
+                ->withErrors(['sap' => $message])
                 ->withInput();
         } catch (ValidationException $exception) {
             throw $exception;

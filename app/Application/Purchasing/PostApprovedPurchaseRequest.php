@@ -7,6 +7,7 @@ use App\Exceptions\SapSubmissionException;
 use App\Integration\Sap\Documents\PurchaseRequestGateway;
 use App\Integration\Sap\Documents\PurchaseRequestPayloadBuilder;
 use App\Integration\Sap\Exceptions\SapBusinessException;
+use App\Integration\Sap\Exceptions\SapSessionUnavailableException;
 use App\Integration\Sap\SapCompanyContext;
 use App\Integration\Sap\SapSessionManager;
 use App\Models\AuditLog;
@@ -61,6 +62,8 @@ class PostApprovedPurchaseRequest
         $this->ensureTransactionUuidIsSentWhenRequired($document, $payload);
         // A login that fails here happens before anything is sent, so the document is not left as uncertain.
         $this->sessions->session();
+        $previousDocumentStatus = $document->integration_status;
+        $previousCommandStatus = $command->status;
         // The claim and the stored request are written together: a document is never POSTING without the payload that
         // a later reconciliation needs.
         $claimed = DB::transaction(function () use ($document, $command, $payload): bool {
@@ -110,6 +113,10 @@ class PostApprovedPurchaseRequest
                     'http_status' => $exception->httpStatus,
                 ]);
             }
+
+            throw $exception;
+        } catch (SapSessionUnavailableException $exception) {
+            $this->releaseUnsentClaim($document, $command, $previousDocumentStatus, $previousCommandStatus, $exception->getMessage());
 
             throw $exception;
         } catch (Throwable $exception) {
@@ -189,6 +196,35 @@ class PostApprovedPurchaseRequest
         } catch (Throwable $recordingFailure) {
             report($recordingFailure);
         }
+    }
+
+    /**
+     * The POST was never sent because no SAP session could be obtained, so the claim is undone: the document goes back
+     * to the status it had, and the scheduler or a user can send it again without reconciliation.
+     */
+    private function releaseUnsentClaim(
+        SapDocument $document,
+        SapCommand $command,
+        IntegrationStatus $previousDocumentStatus,
+        IntegrationStatus $previousCommandStatus,
+        string $reason,
+    ): void {
+        DB::transaction(function () use ($document, $command, $previousDocumentStatus, $previousCommandStatus, $reason): void {
+            $released = SapDocument::query()
+                ->whereKey($document->id)
+                ->where('integration_status', IntegrationStatus::Posting)
+                ->update(['integration_status' => $previousDocumentStatus]) === 1;
+
+            if ($released) {
+                SapCommand::query()->whereKey($command->id)->update([
+                    'status' => $previousCommandStatus,
+                    'last_error' => $reason,
+                ]);
+            }
+        });
+
+        $document->integration_status = $previousDocumentStatus;
+        $document->syncOriginalAttribute('integration_status');
     }
 
     /**

@@ -12,6 +12,7 @@ use App\Integration\Sap\Documents\GoodsReceiptGateway;
 use App\Integration\Sap\Documents\GoodsReceiptPayloadBuilder;
 use App\Integration\Sap\Documents\PurchaseOrderGateway;
 use App\Integration\Sap\Exceptions\SapBusinessException;
+use App\Integration\Sap\Exceptions\SapSessionUnavailableException;
 use App\Integration\Sap\MasterData\ItemGateway;
 use App\Integration\Sap\MasterData\ItemGroupGateway;
 use App\Integration\Sap\MasterData\SerialNumberConfigurationGateway;
@@ -153,6 +154,10 @@ class PostGoodsReceipt
             $this->markPostingUnknown($command, $purchaseOrder, $user, $ipAddress, "SAP menjawab HTTP {$exception->httpStatus} saat POST GRPO; GRPO mungkin sudah tersimpan. Status perlu direkonsiliasi sebelum mencoba ulang.");
 
             throw new SapSubmissionException('Hasil POST GRPO tidak dapat dipastikan; status SAP perlu direkonsiliasi sebelum mencoba ulang.', 0, $exception);
+        } catch (SapSessionUnavailableException $exception) {
+            $this->markNotSent($command, $exception);
+
+            throw $exception;
         } catch (ConnectionException $exception) {
             $this->markPostingUnknown($command, $purchaseOrder, $user, $ipAddress, 'Koneksi terputus saat POST GRPO; status SAP perlu direkonsiliasi sebelum mencoba ulang.');
 
@@ -246,6 +251,18 @@ class PostGoodsReceipt
         $status = $exception->httpStatus;
 
         return $status !== null && $status >= 400 && $status < 500 && $status !== 408;
+    }
+
+    /**
+     * No SAP session could be obtained, so the POST was never sent. The command is a definite failure that the same
+     * request may repeat; nothing has to be reconciled.
+     */
+    private function markNotSent(SapCommand $command, SapSessionUnavailableException $exception): void
+    {
+        $command->update([
+            'status' => IntegrationStatus::SapError,
+            'last_error' => $exception->getMessage(),
+        ]);
     }
 
     private function markPostingUnknown(SapCommand $command, SapDocument $purchaseOrder, User $user, ?string $ipAddress, string $reason): void
@@ -447,6 +464,10 @@ class PostGoodsReceipt
                 'status' => IntegrationStatus::SapError,
                 'last_error' => $exception->technicalMessage ?? $exception->getMessage(),
             ]);
+
+            throw $exception;
+        } catch (SapSessionUnavailableException $exception) {
+            $this->markNotSent($command, $exception);
 
             throw $exception;
         } catch (ConnectionException $exception) {

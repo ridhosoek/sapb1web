@@ -45,7 +45,14 @@ return [
         'cache_store' => env('SAP_SESSION_CACHE_STORE', 'redis'),
         'cache_key' => 'sap:service-layer:session',
         'lock_key' => 'sap:service-layer:login-lock',
-        'ttl_seconds' => (int) env('SAP_SESSION_TTL_SECONDS', 1500),
+        'failure_key' => 'sap:service-layer:login-failures',
+        // Maximum age of a shared session. It is reused until then or until SAP answers 401, and logged out when it
+        // is replaced, so the Service Layer does not keep abandoned sessions until its own timeout.
+        'ttl_seconds' => (int) env('SAP_SESSION_TTL_SECONDS', 21600),
+        // After a failed login every process waits this long before the next login, doubling per consecutive
+        // failure up to the maximum, so an unhealthy Service Layer is not flooded with logins.
+        'login_backoff_seconds' => (int) env('SAP_LOGIN_BACKOFF_SECONDS', 60),
+        'login_backoff_max_seconds' => (int) env('SAP_LOGIN_BACKOFF_MAX_SECONDS', 600),
     ],
 
     'metadata' => [
@@ -54,6 +61,7 @@ return [
 
     'endpoints' => [
         'login' => '/Login',
+        'logout' => '/Logout',
         'purchase_requests' => '/PurchaseRequests',
         'purchase_quotations' => '/PurchaseQuotations',
         'purchase_orders' => '/PurchaseOrders',

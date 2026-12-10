@@ -39,7 +39,7 @@ class PurchaseRequestController extends Controller
                 ->when($search !== '', fn ($query) => $query->searchList($search))
                 ->when(filled($filters['status'] ?? null), fn ($query) => $query->whereHas('approval', fn ($approval) => $approval->where('status', $filters['status'])))
                 ->when(filled($filters['integration_status'] ?? null), fn ($query) => $query->where('integration_status', $filters['integration_status']))
-                ->with('approval.steps')
+                ->with(['approval.steps', 'approval.submitter', 'pool'])
                 ->latest('updated_at')
                 ->paginate(20)
                 ->withQueryString(),

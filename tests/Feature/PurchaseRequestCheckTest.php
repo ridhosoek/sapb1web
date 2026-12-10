@@ -65,6 +65,34 @@ class PurchaseRequestCheckTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_admin_ho_purchase_request_list_shows_creator_pool_and_check_status(): void
+    {
+        [$adminHo] = $this->operationalUser(UserRole::AdminHo, 'HO');
+        [$submitter, $pool, $department] = $this->operationalUser(UserRole::AdminOperational, 'DUMAI');
+        $checkedPurchaseRequest = $this->purchaseRequest($submitter, $pool, $department);
+        $checkedPurchaseRequest->forceFill([
+            'admin_ho_checked_by' => $adminHo->id,
+            'admin_ho_checked_at' => now(),
+        ])->save();
+        $this->purchaseRequest($submitter, $pool, $department);
+        SapDocument::factory()->create([
+            'company_db' => 'TEST_DB',
+            'pool_id' => $pool->id,
+            'department_id' => $department->id,
+            'document_type' => 'PURCHASE_REQUEST',
+            'normalized_data' => ['warehouse_code' => 'DUMAI-01', 'created_by_web_user' => 'Pembuat lama', 'lines' => []],
+        ]);
+
+        $this->withoutVite()->actingAs($adminHo)->get(route('purchase-requests.index'))
+            ->assertOk()
+            ->assertSee('Pembuat')
+            ->assertSee($submitter->name)
+            ->assertSee('Pembuat lama')
+            ->assertSee($pool->code)
+            ->assertSee('Sudah dicek')
+            ->assertSee('Belum dicek');
+    }
+
     public function test_operational_user_cannot_check_a_purchase_request(): void
     {
         [$submitter, $pool, $department] = $this->operationalUser(UserRole::AdminOperational, 'DUMAI');

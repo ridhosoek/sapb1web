@@ -61,7 +61,7 @@ class DecideDocumentApproval
                 'event' => $isApproved ? 'document.approved' : 'document.rejected',
                 'auditable_type' => $approval->document::class,
                 'auditable_id' => $approval->sap_document_id,
-                'metadata' => ['step_order' => $step->step_order, 'note' => $note],
+                'metadata' => ['company_db' => $approval->document->company_db, 'step_order' => $step->step_order, 'note' => $note],
                 'ip_address' => $ipAddress,
             ]);
 

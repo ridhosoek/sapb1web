@@ -95,7 +95,7 @@ class UserManagementController extends Controller
         $poolCostCenter = $this->activePoolCostCenter($companies, (int) $validated['pool_cost_center_id']);
         $departmentCostCenter = $this->activeDepartmentCostCenter($companies, (int) $validated['department_cost_center_id']);
 
-        DB::transaction(function () use ($poolCostCenter, $departmentCostCenter, $validated): void {
+        DB::transaction(function () use ($poolCostCenter, $departmentCostCenter, $validated, $request, $companies): void {
             $pool = $this->synchronizePool($poolCostCenter);
             $department = $this->synchronizeDepartment($departmentCostCenter);
             $user = User::query()->create([
@@ -113,6 +113,19 @@ class UserManagementController extends Controller
                 'department_id' => $department->id,
                 'warehouse_code' => trim($validated['warehouse_code']),
             ]);
+            AuditLog::query()->create([
+                'actor_id' => $request->user()->id,
+                'event' => 'user.created',
+                'auditable_type' => User::class,
+                'auditable_id' => $user->id,
+                'metadata' => [
+                    'company_db' => $companies->current(),
+                    'role' => $user->role->value,
+                    'pool' => $pool->code,
+                    'warehouse_code' => trim($validated['warehouse_code']),
+                ],
+                'ip_address' => $request->ip(),
+            ]);
         });
 
         return redirect()
@@ -128,7 +141,7 @@ class UserManagementController extends Controller
             ? $this->activeDepartmentCostCenter($companies, (int) $validated['department_cost_center_id'])
             : null;
 
-        DB::transaction(function () use ($poolCostCenter, $departmentCostCenter, $request, $user, $validated): void {
+        DB::transaction(function () use ($poolCostCenter, $departmentCostCenter, $request, $user, $validated, $companies): void {
             $pool = $this->synchronizePool($poolCostCenter);
             $department = $departmentCostCenter ? $this->synchronizeDepartment($departmentCostCenter) : null;
             $profile = $user->operationalProfile()->with('pool', 'department')->firstOrFail();
@@ -167,6 +180,7 @@ class UserManagementController extends Controller
                 'auditable_type' => User::class,
                 'auditable_id' => $user->id,
                 'metadata' => [
+                    'company_db' => $companies->current(),
                     'before' => $before,
                     'after' => [
                         'name' => $user->name,

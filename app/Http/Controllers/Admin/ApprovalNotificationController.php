@@ -30,7 +30,7 @@ class ApprovalNotificationController extends Controller
                 'event' => 'approval.email_queued_manually',
                 'auditable_type' => $step->approval->document::class,
                 'auditable_id' => $step->approval->sap_document_id,
-                'metadata' => ['step_order' => $step->step_order, 'recipient' => $step->notification_email],
+                'metadata' => ['company_db' => $step->approval->document->company_db, 'step_order' => $step->step_order, 'recipient' => $step->notification_email],
                 'ip_address' => $request->ip(),
             ]);
 

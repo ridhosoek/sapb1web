@@ -409,6 +409,12 @@ class PurchaseProgressSyncTest extends TestCase
 
         $response->assertRedirect(route('purchase-progress.index'))
             ->assertSessionHas('status', 'Sinkronisasi selesai. Purchase Quotation yang mereferensikan PR ini belum ditemukan di SAP.');
+        $this->assertDatabaseHas('audit_logs', [
+            'actor_id' => $user->id,
+            'event' => 'purchase_request.progress_sync_requested',
+            'auditable_type' => SapDocument::class,
+            'auditable_id' => $purchaseRequest->id,
+        ]);
         Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), '$crossjoin'));
     }
 
@@ -421,6 +427,10 @@ class PurchaseProgressSyncTest extends TestCase
         $response = $this->actingAs($user)->post(route('purchase-progress.sync', $otherPurchaseRequest));
 
         $response->assertForbidden();
+        $this->assertDatabaseMissing('audit_logs', [
+            'event' => 'purchase_request.progress_sync_requested',
+            'auditable_id' => $otherPurchaseRequest->id,
+        ]);
         Http::assertNothingSent();
     }
 

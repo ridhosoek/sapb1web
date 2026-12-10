@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\UpdatePasswordRequest;
+use App\Integration\Sap\SapCompanyContext;
 use App\Models\AuditLog;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -18,12 +19,12 @@ class PasswordController extends Controller
         return view('auth.password');
     }
 
-    public function update(UpdatePasswordRequest $request): RedirectResponse
+    public function update(UpdatePasswordRequest $request, SapCompanyContext $companies): RedirectResponse
     {
         /** @var User $user */
         $user = $request->user();
 
-        DB::transaction(function () use ($request, $user): void {
+        DB::transaction(function () use ($request, $user, $companies): void {
             $user->password = $request->string('password')->toString();
             $user->setRememberToken(Str::random(60));
             $user->save();
@@ -33,7 +34,7 @@ class PasswordController extends Controller
                 'event' => 'account.password_changed',
                 'auditable_type' => User::class,
                 'auditable_id' => $user->id,
-                'metadata' => ['session_others_invalidated' => true],
+                'metadata' => ['company_db' => $companies->current(), 'session_others_invalidated' => true],
                 'ip_address' => $request->ip(),
             ]);
         });

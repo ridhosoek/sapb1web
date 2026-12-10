@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreApprovalWorkflowRequest;
 use App\Integration\Sap\SapCompanyContext;
 use App\Models\ApprovalWorkflow;
+use App\Models\AuditLog;
 use App\Models\DocumentApproval;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -71,7 +72,7 @@ class ApprovalWorkflowController extends Controller
 
     public function store(StoreApprovalWorkflowRequest $request, SapCompanyContext $companies): RedirectResponse
     {
-        $this->persist(new ApprovalWorkflow, $request->validated(), $companies->current());
+        $this->persist(new ApprovalWorkflow, $request->validated(), $companies->current(), $request->user(), $request->ip());
 
         return to_route('admin.approval-workflows.index')->with('status', 'Workflow approval berhasil dibuat.');
     }
@@ -91,15 +92,15 @@ class ApprovalWorkflowController extends Controller
     public function update(StoreApprovalWorkflowRequest $request, ApprovalWorkflow $approvalWorkflow, SapCompanyContext $companies): RedirectResponse
     {
         abort_unless($approvalWorkflow->company_db === $companies->current(), 404);
-        $this->persist($approvalWorkflow, $request->validated(), $companies->current());
+        $this->persist($approvalWorkflow, $request->validated(), $companies->current(), $request->user(), $request->ip());
 
         return to_route('admin.approval-workflows.index')->with('status', 'Workflow approval berhasil diperbarui. Pengajuan lama tetap memakai snapshot approver sebelumnya.');
     }
 
     /** @param array<string, mixed> $data */
-    private function persist(ApprovalWorkflow $workflow, array $data, string $companyDb): void
+    private function persist(ApprovalWorkflow $workflow, array $data, string $companyDb, User $actor, ?string $ipAddress): void
     {
-        DB::transaction(function () use ($workflow, $data, $companyDb): void {
+        DB::transaction(function () use ($workflow, $data, $companyDb, $actor, $ipAddress): void {
             $duplicate = ApprovalWorkflow::query()
                 ->where('company_db', $companyDb)
                 ->where('document_type', $data['document_type'])
@@ -112,6 +113,14 @@ class ApprovalWorkflowController extends Controller
             }
 
             $submitter = User::query()->with('operationalProfile')->findOrFail($data['submitter_id']);
+            $wasExisting = $workflow->exists;
+            $before = $wasExisting ? [
+                'name' => $workflow->name,
+                'document_type' => $workflow->document_type,
+                'submitter_id' => $workflow->submitter_id,
+                'is_active' => $workflow->is_active,
+                'approver_ids' => $workflow->steps()->orderBy('step_order')->pluck('approver_id')->all(),
+            ] : null;
 
             $workflow->fill([
                 'company_db' => $companyDb,
@@ -137,6 +146,24 @@ class ApprovalWorkflowController extends Controller
                     'notification_email' => $approver->email,
                 ]);
             }
+            AuditLog::query()->create([
+                'actor_id' => $actor->id,
+                'event' => $wasExisting ? 'approval_workflow.updated' : 'approval_workflow.created',
+                'auditable_type' => ApprovalWorkflow::class,
+                'auditable_id' => $workflow->id,
+                'metadata' => [
+                    'company_db' => $companyDb,
+                    'before' => $before,
+                    'after' => [
+                        'name' => $workflow->name,
+                        'document_type' => $workflow->document_type,
+                        'submitter_id' => $workflow->submitter_id,
+                        'is_active' => $workflow->is_active,
+                        'approver_ids' => array_column($data['steps'], 'approver_id'),
+                    ],
+                ],
+                'ip_address' => $ipAddress,
+            ]);
         });
     }
 

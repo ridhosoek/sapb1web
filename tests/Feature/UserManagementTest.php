@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Domain\Shared\Enums\UserRole;
+use App\Models\AuditLog;
 use App\Models\ControlDepartment;
 use App\Models\ControlPool;
 use App\Models\SapCostCenterCache;
@@ -86,6 +87,11 @@ class UserManagementTest extends TestCase
             'department_id' => $department->id,
             'warehouse_code' => 'DMI-02',
         ]);
+        $createdAudit = AuditLog::query()->where('event', 'user.created')->sole();
+        $this->assertSame($admin->id, $createdAudit->actor_id);
+        $this->assertSame($registeredUser->id, $createdAudit->auditable_id);
+        $this->assertSame('TEST_DB', $createdAudit->metadata['company_db']);
+        $this->assertStringNotContainsString($payload['password'], json_encode($createdAudit->metadata));
     }
 
     public function test_pool_cost_center_is_independent_from_the_selected_department(): void

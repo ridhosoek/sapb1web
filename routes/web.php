@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\ApprovalNotificationController;
 use App\Http\Controllers\Admin\ApprovalWorkflowController;
+use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\GoodsReceiptRecoveryController;
 use App\Http\Controllers\Admin\IntegrationMonitorController;
 use App\Http\Controllers\Admin\PurchaseRequestLinkController;
@@ -141,6 +142,9 @@ Route::middleware(['auth', 'auth.session', EnsureSapCompanySelected::class, Ensu
     Route::get('/admin/integration-monitor', IntegrationMonitorController::class)
         ->middleware('can:view-integration-monitor')
         ->name('admin.integration-monitor');
+    Route::get('/admin/audit-logs', AuditLogController::class)
+        ->middleware('can:view-audit-logs')
+        ->name('admin.audit-logs.index');
     Route::post('/admin/goods-receipt-commands/{command}/release', GoodsReceiptRecoveryController::class)
         ->whereNumber('command')
         ->middleware(['can:release-uncertain-goods-receipts', 'throttle:10,1'])

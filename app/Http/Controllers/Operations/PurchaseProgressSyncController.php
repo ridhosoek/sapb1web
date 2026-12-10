@@ -5,14 +5,17 @@ namespace App\Http\Controllers\Operations;
 use App\Application\Purchasing\SyncPurchaseRequestProgress;
 use App\Http\Controllers\Controller;
 use App\Integration\Sap\SapCompanyContext;
+use App\Models\AuditLog;
 use App\Models\SapDocument;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Throwable;
 
 class PurchaseProgressSyncController extends Controller
 {
     public function __invoke(
+        Request $request,
         int $document,
         SapCompanyContext $companies,
         SyncPurchaseRequestProgress $sync,
@@ -23,6 +26,14 @@ class PurchaseProgressSyncController extends Controller
             ->whereKey($document)
             ->firstOrFail();
         Gate::authorize('view', $purchaseRequest);
+        AuditLog::query()->create([
+            'actor_id' => $request->user()->id,
+            'event' => 'purchase_request.progress_sync_requested',
+            'auditable_type' => SapDocument::class,
+            'auditable_id' => $purchaseRequest->id,
+            'metadata' => ['company_db' => $purchaseRequest->company_db],
+            'ip_address' => $request->ip(),
+        ]);
 
         try {
             $result = $sync->handle($purchaseRequest);

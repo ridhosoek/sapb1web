@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\Shared\Enums\UserRole;
 use App\Models\ApprovalWorkflow;
+use App\Models\AuditLog;
 use App\Models\ControlDepartment;
 use App\Models\ControlPool;
 use App\Models\User;
@@ -64,6 +65,10 @@ class ApprovalWorkflowTest extends TestCase
         $this->assertSame($submitter->id, $workflow->submitter_id);
         $this->assertSame([$firstApprover->id, $secondApprover->id], $workflow->steps->pluck('approver_id')->all());
         $this->assertSame([$firstApprover->email, $secondApprover->email], $workflow->steps->pluck('notification_email')->all());
+        $createdAudit = AuditLog::query()->where('event', 'approval_workflow.created')->sole();
+        $this->assertSame($admin->id, $createdAudit->actor_id);
+        $this->assertSame('TEST_DB', $createdAudit->metadata['company_db']);
+        $this->assertSame([$firstApprover->id, $secondApprover->id], $createdAudit->metadata['after']['approver_ids']);
 
         $this->actingAs($admin)->put(route('admin.approval-workflows.update', $workflow), [
             'document_type' => 'PURCHASE_REQUEST',
@@ -78,6 +83,9 @@ class ApprovalWorkflowTest extends TestCase
 
         $this->assertSame([$secondApprover->id, $firstApprover->id], $workflow->fresh()->steps->pluck('approver_id')->all());
         $this->assertSame([$secondApprover->email, $firstApprover->email], $workflow->fresh()->steps->pluck('notification_email')->all());
+        $updatedAudit = AuditLog::query()->where('event', 'approval_workflow.updated')->sole();
+        $this->assertSame([$firstApprover->id, $secondApprover->id], $updatedAudit->metadata['before']['approver_ids']);
+        $this->assertSame([$secondApprover->id, $firstApprover->id], $updatedAudit->metadata['after']['approver_ids']);
     }
 
     public function test_non_admin_cannot_manage_approval_workflows(): void

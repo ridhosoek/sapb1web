@@ -37,6 +37,7 @@ class NavigationTest extends TestCase
             'payment-requests.index' => 'Business Flow yang Dikendalikan',
             'payment-approvals.index' => 'List Approval Payment',
             'admin.integration-monitor' => 'SAP API Log Terbaru',
+            'admin.audit-logs.index' => 'Riwayat Aktivitas',
             'admin.users.index' => 'User Terdaftar',
             'admin.configuration' => 'Database SAP dan Master Data Cache',
         ] as $route => $visibleText) {
@@ -59,6 +60,7 @@ class NavigationTest extends TestCase
             'ready-to-receive.index',
             'goods-issues.index',
             'admin.integration-monitor',
+            'admin.audit-logs.index',
             'admin.users.index',
             'admin.configuration',
         ] as $route) {

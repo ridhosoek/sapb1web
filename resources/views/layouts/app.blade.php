@@ -96,12 +96,19 @@
                             <i class="nav-icon fa-solid fa-chart-column"></i><p>Report Beban Sparepart</p>
                         </a>
                     </li>
-                    @if(auth()->user()->can('manage-users') || auth()->user()->can('manage-approval-workflows') || auth()->user()->can('view-integration-monitor') || auth()->user()->can('view-system-configuration'))
+                    @if(auth()->user()->can('manage-users') || auth()->user()->can('manage-approval-workflows') || auth()->user()->can('view-integration-monitor') || auth()->user()->can('view-audit-logs') || auth()->user()->can('view-system-configuration'))
                         <li class="nav-header">ADMINISTRASI</li>
                         @can('view-integration-monitor')
                         <li class="nav-item">
                             <a href="{{ route('admin.integration-monitor') }}" class="nav-link {{ request()->routeIs('admin.integration-monitor') ? 'active' : '' }}">
                                 <i class="nav-icon fa-solid fa-plug-circle-check"></i><p>Integration Monitor</p>
+                            </a>
+                        </li>
+                        @endcan
+                        @can('view-audit-logs')
+                        <li class="nav-item">
+                            <a href="{{ route('admin.audit-logs.index') }}" class="nav-link {{ request()->routeIs('admin.audit-logs.*') ? 'active' : '' }}">
+                                <i class="nav-icon fa-solid fa-clock-rotate-left"></i><p>Audit Log</p>
                             </a>
                         </li>
                         @endcan

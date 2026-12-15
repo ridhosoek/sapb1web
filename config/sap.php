@@ -82,11 +82,28 @@ return [
         'purchase_request' => (int) env('SAP_OBJECT_TYPE_PURCHASE_REQUEST', 1470000113),
         'purchase_quotation' => (int) env('SAP_OBJECT_TYPE_PURCHASE_QUOTATION', 540000006),
         'purchase_order' => (int) env('SAP_OBJECT_TYPE_PURCHASE_ORDER', 22),
+        'goods_receipt' => (int) env('SAP_OBJECT_TYPE_GOODS_RECEIPT', 20),
     ],
 
     'watchers' => [
         'interval_seconds' => (int) env('SAP_WATCHER_INTERVAL_SECONDS', 120),
         'batch_size' => (int) env('SAP_WATCHER_BATCH_SIZE', 50),
+    ],
+
+    // TD-15: SAP records every PR/PQ/PO/GRPO change in the user table @ZWEBSYNCQ; the portal only reads it.
+    'purchasing_change_queue' => [
+        'entity' => env('SAP_PURCHASING_CHANGE_QUEUE_ENTITY', '/U_ZWEBSYNCQ'),
+        // Companies (comma-separated) whose purchase progress follows the queue. Empty = every company polls as before.
+        'companies' => array_values(array_filter(array_map('trim', explode(',', (string) env('SAP_PURCHASING_CHANGE_QUEUE_COMPANIES', ''))))),
+        // Each read starts this many minutes before the newest event already stored, so late commits are not missed.
+        'overlap_minutes' => (int) env('SAP_PURCHASING_CHANGE_QUEUE_OVERLAP_MINUTES', 10),
+        'page_size' => (int) env('SAP_PURCHASING_CHANGE_QUEUE_PAGE_SIZE', 100),
+        // An event that fails this many times becomes DEAD and is no longer retried.
+        'max_attempts' => (int) env('SAP_PURCHASING_CHANGE_QUEUE_MAX_ATTEMPTS', 5),
+        'events_per_run' => (int) env('SAP_PURCHASING_CHANGE_QUEUE_EVENTS_PER_RUN', 200),
+        // For queue companies the 2-minute progress poll is replaced by one full check per day.
+        'full_sync_at' => env('SAP_PURCHASE_PROGRESS_FULL_SYNC_AT', '02:00'),
+        'full_sync_limit' => (int) env('SAP_PURCHASE_PROGRESS_FULL_SYNC_LIMIT', 500),
     ],
 
     // Confirm these values against the target environment's /b1s/v2/$metadata.

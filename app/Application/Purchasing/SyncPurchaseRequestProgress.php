@@ -31,6 +31,9 @@ class SyncPurchaseRequestProgress
     ) {}
 
     /**
+     * @param  bool  $rediscover  TD-15: ask SAP at every level even when local relations exist, so a second
+     *                            Purchase Quotation, Purchase Order or receipt of the same request is found. Off by
+     *                            default, which keeps the original request pattern for the poll and the manual button.
      * @return array{
      *     quotation_found: bool,
      *     quotation_count: int,
@@ -43,7 +46,7 @@ class SyncPurchaseRequestProgress
      *     goods_receipt_doc_nums: list<string>
      * }
      */
-    public function handle(SapDocument $purchaseRequest): array
+    public function handle(SapDocument $purchaseRequest, bool $rediscover = false): array
     {
         $this->ensureSyncable($purchaseRequest);
         $watcher = $purchaseRequest->watcher()->firstOrCreate([], [
@@ -52,7 +55,7 @@ class SyncPurchaseRequestProgress
         ]);
 
         try {
-            $quotationDocuments = $this->quotationDocuments($purchaseRequest);
+            $quotationDocuments = $this->quotationDocuments($purchaseRequest, $rediscover);
 
             if ($quotationDocuments->isEmpty()) {
                 $this->markQuotationNotFound($purchaseRequest, $watcher);
@@ -61,7 +64,7 @@ class SyncPurchaseRequestProgress
             }
 
             $purchaseOrderDocuments = $quotationDocuments
-                ->flatMap(fn (SapDocument $quotation): Collection => $this->purchaseOrderDocuments($quotation))
+                ->flatMap(fn (SapDocument $quotation): Collection => $this->purchaseOrderDocuments($quotation, $rediscover))
                 ->unique('id')
                 ->values();
 
@@ -78,7 +81,7 @@ class SyncPurchaseRequestProgress
             }
 
             $goodsReceiptDocuments = $purchaseOrderDocuments
-                ->flatMap(fn (SapDocument $purchaseOrder): Collection => $this->goodsReceiptDocuments($purchaseOrder))
+                ->flatMap(fn (SapDocument $purchaseOrder): Collection => $this->goodsReceiptDocuments($purchaseOrder, $rediscover))
                 ->unique('id')
                 ->values();
 
@@ -199,8 +202,19 @@ class SyncPurchaseRequestProgress
     }
 
     /** @return Collection<int, SapDocument> */
-    private function quotationDocuments(SapDocument $purchaseRequest): Collection
+    private function quotationDocuments(SapDocument $purchaseRequest, bool $rediscover = false): Collection
     {
+        if ($rediscover) {
+            return $this->rediscoverRelatedDocuments(
+                parent: $purchaseRequest,
+                sapDocuments: collect($this->purchaseQuotations->findByPurchaseRequest((int) $purchaseRequest->sap_doc_entry)),
+                sapEntity: 'PurchaseQuotations',
+                documentType: 'PURCHASE_QUOTATION',
+                relationType: 'PURCHASE_QUOTATION',
+                baseType: (int) config('sap.object_types.purchase_request'),
+            );
+        }
+
         $existing = $this->activeRelatedDocuments($purchaseRequest, 'PURCHASE_QUOTATION');
 
         if ($existing->isNotEmpty()) {
@@ -222,8 +236,21 @@ class SyncPurchaseRequestProgress
     }
 
     /** @return Collection<int, SapDocument> */
-    private function purchaseOrderDocuments(SapDocument $purchaseQuotation): Collection
+    private function purchaseOrderDocuments(SapDocument $purchaseQuotation, bool $rediscover = false): Collection
     {
+        if ($rediscover) {
+            return $this->rediscoverRelatedDocuments(
+                parent: $purchaseQuotation,
+                sapDocuments: collect($this->purchaseOrders->findByPurchaseQuotation((int) $purchaseQuotation->sap_doc_entry)),
+                sapEntity: 'PurchaseOrders',
+                documentType: 'PURCHASE_ORDER',
+                relationType: 'PURCHASE_ORDER',
+                baseType: (int) config('sap.object_types.purchase_quotation'),
+            )
+                ->map(fn (SapDocument $purchaseOrder): SapDocument => $this->normalizeExistingPurchaseOrder($purchaseQuotation, $purchaseOrder))
+                ->values();
+        }
+
         $existing = $this->activeRelatedDocuments($purchaseQuotation, 'PURCHASE_ORDER');
 
         if ($existing->isNotEmpty()) {
@@ -247,8 +274,19 @@ class SyncPurchaseRequestProgress
     }
 
     /** @return Collection<int, SapDocument> */
-    private function goodsReceiptDocuments(SapDocument $purchaseOrder): Collection
+    private function goodsReceiptDocuments(SapDocument $purchaseOrder, bool $rediscover = false): Collection
     {
+        if ($rediscover) {
+            return $this->rediscoverRelatedDocuments(
+                parent: $purchaseOrder,
+                sapDocuments: collect($this->goodsReceipts->findByPurchaseOrder((int) $purchaseOrder->sap_doc_entry)),
+                sapEntity: 'PurchaseDeliveryNotes',
+                documentType: 'GOODS_RECEIPT_PO',
+                relationType: 'GOODS_RECEIPT_PO',
+                baseType: (int) config('sap.object_types.purchase_order', 22),
+            );
+        }
+
         $existing = $this->activeRelatedDocuments($purchaseOrder, 'GOODS_RECEIPT_PO');
 
         if ($existing->isNotEmpty()) {
@@ -280,6 +318,85 @@ class SyncPurchaseRequestProgress
             ->filter(fn (?SapDocument $document): bool => $document !== null
                 && $document->sap_business_status !== BusinessStatus::Cancelled)
             ->values();
+    }
+
+    /**
+     * TD-15: stores what SAP returns for the parent and answers with every active local relation, so documents found
+     * earlier and documents found now are both kept. A document the portal already holds is only linked, never
+     * overwritten (a web-created receipt keeps its own data). A document SAP reports as cancelled is rejected as in
+     * the original lookup, and a local copy of it under this parent is marked cancelled.
+     *
+     * @param  Collection<int, array{document: array<string, mixed>, lines: list<array<string, mixed>>}>  $sapDocuments
+     * @return Collection<int, SapDocument>
+     */
+    private function rediscoverRelatedDocuments(
+        SapDocument $parent,
+        Collection $sapDocuments,
+        string $sapEntity,
+        string $documentType,
+        string $relationType,
+        int $baseType,
+    ): Collection {
+        $cancelledEntries = $sapDocuments
+            ->filter(fn (array $sapDocument): bool => $this->isCancelled($sapDocument['document']['Cancelled'] ?? null))
+            ->map(fn (array $sapDocument): int => $this->requiredDocEntry($sapDocument['document'], $documentType))
+            ->values()
+            ->all();
+        $activeSapDocuments = $sapDocuments
+            ->reject(fn (array $sapDocument): bool => $this->isCancelled($sapDocument['document']['Cancelled'] ?? null))
+            ->values();
+        $knownDocuments = SapDocument::query()
+            ->forCompany($parent->company_db)
+            ->where('sap_entity', $sapEntity)
+            ->whereIn('sap_doc_entry', $activeSapDocuments->map(fn (array $sapDocument): int => $this->requiredDocEntry($sapDocument['document'], $documentType))->all())
+            ->get()
+            ->keyBy(fn (SapDocument $document): int => (int) $document->sap_doc_entry);
+
+        $this->persistRelatedDocuments(
+            parent: $parent,
+            documents: $activeSapDocuments
+                ->reject(fn (array $sapDocument): bool => $knownDocuments->has((int) $sapDocument['document']['DocEntry']))
+                ->values(),
+            sapEntity: $sapEntity,
+            documentType: $documentType,
+            relationType: $relationType,
+            baseType: $baseType,
+        );
+
+        foreach ($activeSapDocuments as $sapDocument) {
+            $knownDocument = $knownDocuments->get((int) $sapDocument['document']['DocEntry']);
+
+            if ($knownDocument === null) {
+                continue;
+            }
+
+            SapDocumentRelation::query()->firstOrCreate(
+                [
+                    'parent_document_id' => $parent->id,
+                    'child_document_id' => $knownDocument->id,
+                    'relation_type' => $relationType,
+                ],
+                [
+                    'discovered_by' => 'SERVICE_LAYER_BASE_DOCUMENT',
+                    'relation_metadata' => [
+                        'base_type' => $baseType,
+                        'base_entry' => $parent->sap_doc_entry,
+                        'line_count' => count($sapDocument['lines']),
+                    ],
+                ],
+            );
+        }
+
+        if ($cancelledEntries !== []) {
+            SapDocument::query()
+                ->forCompany($parent->company_db)
+                ->where('sap_entity', $sapEntity)
+                ->whereIn('sap_doc_entry', $cancelledEntries)
+                ->whereIn('id', $parent->childRelations()->where('relation_type', $relationType)->pluck('child_document_id'))
+                ->update(['sap_business_status' => BusinessStatus::Cancelled]);
+        }
+
+        return $this->activeRelatedDocuments($parent, $relationType);
     }
 
     /**
@@ -403,6 +520,14 @@ class SyncPurchaseRequestProgress
         ]);
 
         return $purchaseOrder->refresh();
+    }
+
+    /** Whether {@see handle()} accepts the document: a posted Purchase Request of the active SAP company. */
+    public function isSyncable(SapDocument $purchaseRequest): bool
+    {
+        return $purchaseRequest->document_type === 'PURCHASE_REQUEST'
+            && is_numeric($purchaseRequest->sap_doc_entry)
+            && $purchaseRequest->company_db === $this->companies->current();
     }
 
     private function ensureSyncable(SapDocument $purchaseRequest): void
